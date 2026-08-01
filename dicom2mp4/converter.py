@@ -17,7 +17,7 @@ from pathlib import Path
 import imageio_ffmpeg
 import numpy as np
 import pydicom
-from pydicom.pixel_data_handlers.util import apply_voi_lut, convert_color_space
+from pydicom.pixels import apply_voi_lut, convert_color_space
 
 logger = logging.getLogger(__name__)
 
