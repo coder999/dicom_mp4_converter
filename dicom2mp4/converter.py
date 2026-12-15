@@ -11,13 +11,14 @@ across the several tags vendors use inconsistently.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import imageio_ffmpeg
 import numpy as np
 import pydicom
-from pydicom.pixels import apply_voi_lut, convert_color_space
+from pydicom.pixels import apply_modality_lut, apply_voi_lut
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,10 @@ class ConversionResult:
 
 class DicomConversionError(RuntimeError):
     pass
+
+
+class NotCineError(DicomConversionError):
+    """A single still image (snapshot, report screen): skipped, not a failure."""
 
 
 def _resolve_frame_rate(ds: pydicom.Dataset, warnings: list[str]) -> float:
@@ -81,7 +86,9 @@ def _resolve_frame_rate(ds: pydicom.Dataset, warnings: list[str]) -> float:
     return DEFAULT_FALLBACK_FPS
 
 
-def _to_uint8_frames(ds: pydicom.Dataset, warnings: list[str]) -> np.ndarray:
+def _to_uint8_frames(
+    ds: pydicom.Dataset, warnings: list[str], auto_contrast: bool = False
+) -> np.ndarray:
     """
     Normalize pixel_array to (n_frames, H, W, 3) uint8 RGB, regardless of
     source bit depth, photometric interpretation, or color space.
@@ -98,29 +105,32 @@ def _to_uint8_frames(ds: pydicom.Dataset, warnings: list[str]) -> np.ndarray:
 
     photometric = str(getattr(ds, "PhotometricInterpretation", "")).upper()
 
-    if photometric.startswith("YBR"):
-        arr = convert_color_space(arr, photometric, "RGB")
-        warnings.append(f"Converted color space {photometric} -> RGB")
-
-    elif getattr(ds, "SamplesPerPixel", 1) == 1:
-        # Grayscale -- apply VOI/window LUT before bit-depth reduction.
-        # Skipping this on 10/12-bit angio produces blown-out or flat frames.
-        try:
-            arr = apply_voi_lut(arr, ds)
-        except Exception as exc:  # pydicom raises broadly here across versions
-            warnings.append(f"VOI LUT not applied ({exc}); using raw pixel values")
-
-        if photometric == "MONOCHROME1":
-            # Inverted grayscale -- 0 = white. Left uncorrected this looks
-            # like a photo negative.
-            arr = arr.max() - arr
-
-        arr = arr.astype(np.float32)
-        lo, hi = np.percentile(arr, [0.5, 99.5])
+    # Color needs no conversion here: pydicom >= 3 pixel_array already returns
+    # RGB for YBR sources. Converting again turns echo loops green.
+    if getattr(ds, "SamplesPerPixel", 1) == 1:
+        # Grayscale. By default show it the way the scanner's own viewer does,
+        # using the window saved in the file; auto_contrast stretches it
+        # instead, which looks punchier but also boosts noise on low-dose runs.
+        arr = apply_modality_lut(arr, ds).astype(np.float32)
+        center, width = ds.get("WindowCenter"), ds.get("WindowWidth")
+        if auto_contrast:
+            lo, hi = np.percentile(arr, [0.5, 99.5])
+        elif center is not None and width is not None:
+            if isinstance(center, pydicom.multival.MultiValue):
+                center, width = center[0], width[0]
+            lo = float(center) - float(width) / 2
+            hi = float(center) + float(width) / 2
+        elif "VOILUTSequence" in ds:
+            arr = apply_voi_lut(arr, ds).astype(np.float32)
+            lo, hi = float(arr.min()), float(arr.max())
+        else:
+            warnings.append("No window in file; contrast stretched automatically")
+            lo, hi = np.percentile(arr, [0.5, 99.5])
         if hi <= lo:
-            hi = arr.max() if arr.max() > lo else lo + 1
-        arr = np.clip((arr - lo) / (hi - lo), 0, 1) * 255.0
-        arr = arr.astype(np.uint8)
+            hi = lo + 1
+        arr = (np.clip((arr - lo) / (hi - lo), 0, 1) * 255.0).round().astype(np.uint8)
+        if photometric == "MONOCHROME1":
+            arr = 255 - arr  # 0 = white; uncorrected it looks like a negative
         arr = np.stack([arr] * 3, axis=-1)  # gray -> RGB for the video encoder
 
     if arr.dtype != np.uint8:
@@ -141,9 +151,14 @@ def convert(
     *,
     fps_override: float | None = None,
     crf: int = 18,
+    blackout: Sequence[tuple[int, int, int, int]] = (),
+    auto_contrast: bool = False,
 ) -> ConversionResult:
     """
     Convert a single multi-frame DICOM cine loop to MP4.
+
+    blackout: (x, y, width, height) pixel rectangles painted black in every
+    frame, for burned-in patient text.
 
     Raises DicomConversionError on anything that prevents producing a
     usable video (missing pixel data, unsupported/undecodable transfer
@@ -160,9 +175,11 @@ def convert(
 
     if "PixelData" not in ds:
         raise DicomConversionError("No PixelData in file")
+    if int(ds.get("NumberOfFrames", 1) or 1) < 2:
+        raise NotCineError("single image, not a cine loop")
 
     try:
-        frames = _to_uint8_frames(ds, warnings)
+        frames = _to_uint8_frames(ds, warnings, auto_contrast)
     except Exception as exc:
         # Almost always an undecodable transfer syntax -- missing
         # pylibjpeg/openjpeg/gdcm plugin for this file's compression.
@@ -176,6 +193,17 @@ def convert(
             f"Only {frames.shape[0]} frame(s) found -- not a cine loop"
         )
 
+    for x, y, w, h in blackout:
+        # Fail rather than write a video with the text still showing.
+        if x >= frames.shape[2] or y >= frames.shape[1]:
+            raise DicomConversionError(
+                f"Blackout {x},{y},{w},{h} is outside the "
+                f"{frames.shape[2]}x{frames.shape[1]} image"
+            )
+        if not frames.flags.writeable:
+            frames = frames.copy()
+        frames[:, y:y + h, x:x + w] = 0
+
     fps = fps_override or _resolve_frame_rate(ds, warnings)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,6 +212,7 @@ def convert(
         (frames.shape[2], frames.shape[1]),
         fps=fps,
         codec="libx264",
+        macro_block_size=2,  # default 16 stretches e.g. 800x600 to 800x608
         output_params=["-crf", str(crf)],
     )
     writer.send(None)

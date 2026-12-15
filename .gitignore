@@ -1,0 +1,12 @@
+__pycache__/
+venv/
+build/
+dist/
+
+# never commit studies or videos made from them
+samples/
+*.dcm
+*.dicom
+*.ima
+DICOMDIR
+*.mp4

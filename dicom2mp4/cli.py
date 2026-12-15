@@ -11,23 +11,44 @@ import logging
 import sys
 from pathlib import Path
 
-from .converter import DicomConversionError, convert
+from .converter import DicomConversionError, NotCineError, convert
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 
+DICOM_SUFFIXES = (".dcm", ".dicom", ".ima")
+
+
 def _is_probably_dicom(path: Path) -> bool:
-    if path.suffix.lower() in (".dcm", ".dicom", ".ima"):
+    if path.name.upper() == "DICOMDIR":  # disc index, holds no images
+        return False
+    if path.suffix.lower() in DICOM_SUFFIXES:
         return True
-    if path.suffix == "":
-        try:
-            with open(path, "rb") as f:
-                f.seek(128)
-                return f.read(4) == b"DICM"
-        except OSError:
-            return False
-    return False
+    # Check content, not the name: UID names like 1.2.840.113 look like they
+    # have a suffix.
+    try:
+        with open(path, "rb") as f:
+            f.seek(128)
+            return f.read(4) == b"DICM"
+    except OSError:
+        return False
+
+
+def _output_name(path: Path) -> str:
+    # with_suffix() would cut the last part off a UID name.
+    stem = path.stem if path.suffix.lower() in DICOM_SUFFIXES else path.name
+    return stem + ".mp4"
+
+
+def _rectangle(text: str) -> tuple[int, int, int, int]:
+    try:
+        x, y, w, h = (int(v) for v in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected X,Y,WIDTH,HEIGHT in pixels") from None
+    if x < 0 or y < 0 or w <= 0 or h <= 0:
+        raise argparse.ArgumentTypeError("X,Y must be >= 0 and WIDTH,HEIGHT > 0")
+    return x, y, w, h
 
 
 def _collect_inputs(input_path: Path) -> list[Path]:
@@ -50,6 +71,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--crf", type=int, default=18, help="H.264 quality, lower = better (default 18)")
     parser.add_argument("--strict-dedup", action="store_true",
                          help="Skip files where output already exists instead of overwriting")
+    parser.add_argument("--blackout", type=_rectangle, action="append", default=[],
+                        metavar="X,Y,W,H",
+                        help="Paint a rectangle black in every frame, to hide burned-in "
+                             "patient text. Pixels from top left; repeatable.")
+    parser.add_argument("--auto-contrast", action="store_true",
+                        help="Stretch grayscale contrast instead of using the window "
+                             "saved in the file (punchier, but noisier)")
     args = parser.parse_args(argv)
 
     input_path = Path(args.input)
@@ -66,31 +94,40 @@ def main(argv: list[str] | None = None) -> int:
     output_dir = Path(args.output) if (args.output and is_batch) else None
     single_output = Path(args.output) if (args.output and not is_batch) else None
 
-    succeeded, failed = 0, 0
+    succeeded, failed, skipped = 0, 0, 0
+    used: set[Path] = set()
     for f in files:
         if single_output:
             out = single_output
         elif output_dir:
-            out = output_dir / f.with_suffix(".mp4").name
+            out = output_dir / f.relative_to(input_path).with_name(_output_name(f))
         else:
-            out = f.with_suffix(".mp4")
+            out = f.with_name(_output_name(f))
+        if out in used:  # e.g. IM1 and IM1.dcm side by side
+            out = out.with_name(f.name + ".mp4")
+        used.add(out)
 
         if args.strict_dedup and out.exists():
             logger.info("Skipping (exists): %s", out)
             continue
 
         try:
-            result = convert(f, out, fps_override=args.fps, crf=args.crf)
+            result = convert(f, out, fps_override=args.fps, crf=args.crf,
+                             blackout=args.blackout,
+                             auto_contrast=args.auto_contrast)
             logger.info(
                 "OK: %s -> %s (%d frames @ %.1f fps)",
                 f.name, out.name, result.frame_count, result.fps,
             )
             succeeded += 1
+        except NotCineError as exc:
+            logger.info("Skipped: %s (%s)", f.name, exc)
+            skipped += 1
         except DicomConversionError as exc:
             logger.error("FAILED: %s (%s)", f.name, exc)
             failed += 1
 
-    logger.info("Done: %d succeeded, %d failed", succeeded, failed)
+    logger.info("Done: %d converted, %d skipped, %d failed", succeeded, skipped, failed)
     return 0 if failed == 0 else 2
 
 
