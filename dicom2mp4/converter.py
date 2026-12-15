@@ -145,6 +145,27 @@ def _to_uint8_frames(
     return arr
 
 
+CROP_MARGIN = 8  # px kept around the moving area, so sector edges aren't clipped
+
+
+def _motion_box(frames: np.ndarray) -> tuple[int, int, int, int] | None:
+    """
+    (x0, y0, x1, y1) around what moves in the loop: the heart moves, scanner
+    text and scales don't. Rows/columns need >= 2% moving pixels, so a thin
+    ECG trace or blinking cursor doesn't stretch the box. None if nothing moves.
+    """
+    moving = (frames.max(axis=0).astype(np.int16) - frames.min(axis=0)).max(axis=-1) > 24
+    rows = np.flatnonzero(moving.mean(axis=1) > 0.02)
+    cols = np.flatnonzero(moving.mean(axis=0) > 0.02)
+    if rows.size == 0 or cols.size == 0:
+        return None
+    h, w = moving.shape
+    x0, y0 = max(cols[0] - CROP_MARGIN, 0), max(rows[0] - CROP_MARGIN, 0)
+    x1, y1 = min(cols[-1] + 1 + CROP_MARGIN, w), min(rows[-1] + 1 + CROP_MARGIN, h)
+    # H.264 needs even sizes; trim rather than let the encoder rescale.
+    return int(x0), int(y0), int(x1 - (x1 - x0) % 2), int(y1 - (y1 - y0) % 2)
+
+
 def convert(
     dicom_path: str | Path,
     output_path: str | Path,
@@ -153,12 +174,16 @@ def convert(
     crf: int = 18,
     blackout: Sequence[tuple[int, int, int, int]] = (),
     auto_contrast: bool = False,
+    crop: bool = False,
 ) -> ConversionResult:
     """
     Convert a single multi-frame DICOM cine loop to MP4.
 
     blackout: (x, y, width, height) pixel rectangles painted black in every
-    frame, for burned-in patient text.
+    frame, for burned-in patient text. Coordinates are in the uncropped image.
+
+    crop: ultrasound only; trims to the moving image, dropping most scanner
+    text. X-ray is left whole, since its still dark areas are still anatomy.
 
     Raises DicomConversionError on anything that prevents producing a
     usable video (missing pixel data, unsupported/undecodable transfer
@@ -203,6 +228,14 @@ def convert(
         if not frames.flags.writeable:
             frames = frames.copy()
         frames[:, y:y + h, x:x + w] = 0
+
+    if crop and str(ds.get("Modality", "")).upper() == "US":
+        box = _motion_box(frames)
+        if box is None:
+            warnings.append("Nothing moves in this loop; not cropped")
+        else:
+            x0, y0, x1, y1 = box
+            frames = frames[:, y0:y1, x0:x1]
 
     fps = fps_override or _resolve_frame_rate(ds, warnings)
 

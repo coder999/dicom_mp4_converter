@@ -1,8 +1,7 @@
 # PyInstaller spec for dicom2mp4.
 #
 # Run: pyinstaller dicom2mp4.spec
-# Output: dist/dicom2mp4.exe (single file, no console needed to be hidden --
-# this is a CLI tool, so we keep the console)
+# Output: dist/dicom2mp4.exe (command line) and dist/DICOM to MP4.exe (window).
 #
 # Two things PyInstaller doesn't figure out on its own here:
 #   1. pylibjpeg's codec backends (libjpeg/openjpeg) register themselves via
@@ -14,39 +13,33 @@
 #      Python code -- also invisible to static analysis, also needs to be
 #      explicitly collected.
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 datas = []
 binaries = []
 hiddenimports = []
 
-for pkg in ("pydicom", "pylibjpeg", "pylibjpeg_libjpeg", "pylibjpeg_openjpeg", "imageio_ffmpeg"):
+# Import names, not pip names: pylibjpeg-libjpeg imports as libjpeg. The old
+# pip-style names here were silently skipped ("not a package"), leaving an exe
+# that could not decode JPEG echo. tkinterdnd2 ships the native tkdnd library.
+for pkg in ("pydicom", "pylibjpeg", "libjpeg", "openjpeg", "imageio_ffmpeg", "tkinterdnd2"):
     pkg_datas, pkg_binaries, pkg_hiddenimports = collect_all(pkg)
     datas += pkg_datas
     binaries += pkg_binaries
     hiddenimports += pkg_hiddenimports
 
-a = Analysis(
-    ["entrypoint.py"],
-    pathex=[],
-    binaries=binaries,
-    datas=datas,
-    hiddenimports=hiddenimports,
-    hookspath=[],
-    runtime_hooks=[],
-    excludes=[],
-    noarchive=False,
-)
+# pylibjpeg finds its decoders through entry points in the package metadata.
+for dist in ("pylibjpeg", "pylibjpeg-libjpeg", "pylibjpeg-openjpeg"):
+    datas += copy_metadata(dist)
 
-pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
-    name="dicom2mp4",
-    console=True,
-    onefile=True,
-)
+def build(script, name, console):
+    a = Analysis([script], binaries=binaries, datas=datas, hiddenimports=hiddenimports)
+    return EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, [],
+               name=name, console=console, onefile=True)
+
+
+# Command line: dicom2mp4.exe <file or folder> [options]
+build("entrypoint.py", "dicom2mp4", console=True)
+# Window: double-click it, or drop folders onto it or onto its icon.
+build("gui_entrypoint.py", "DICOM to MP4", console=False)

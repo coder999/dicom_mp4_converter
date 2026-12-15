@@ -59,6 +59,28 @@ def test_gray_window(tmp):
     assert main([str(tmp / "in"), "-o", str(tmp / "out")]) == 0  # skipped, not failed
 
 
+def test_crop(tmp):
+    ds = dcmread(get_testdata_file("examples_ybr_color.dcm"))  # US, 320x240
+    ds.decompress()
+    frames = np.zeros((6, 240, 320, 3), np.uint8)
+    frames[:, 5:20, 5:60] = 255  # static "scanner text": must be cropped off
+    for i in range(6):
+        frames[i, 100:150, 150 + i * 4:200 + i * 4] = 200  # moving "heart"
+    ds.NumberOfFrames, ds.PixelData = 6, frames.tobytes()
+    ds.PhotometricInterpretation = "RGB"
+    ds.save_as(tmp / "us.dcm")
+    convert(tmp / "us.dcm", tmp / "us.mp4", crop=True)
+    video = read_video(tmp / "us.mp4")
+    # moving area x 150..220, y 100..150, plus the 8 px margin
+    assert video.shape[1:3] == (66, 86), video.shape
+    assert video[:, :6, :6].max() < 40  # margin corner: empty, no text
+
+    ds.Modality = "XA"  # X-ray is never cropped
+    ds.save_as(tmp / "xa.dcm")
+    convert(tmp / "xa.dcm", tmp / "xa.mp4", crop=True)
+    assert read_video(tmp / "xa.mp4").shape[1:3] == (240, 320)
+
+
 def test_folder_run(tmp):
     src = get_testdata_file("emri_small.dcm")
     names = ["A/IM_0001", "B/IM_0001", "C/1.2.840.1", "C/1.2.840.2", "D/x", "D/x.dcm"]
@@ -73,7 +95,7 @@ def test_folder_run(tmp):
 
 
 if __name__ == "__main__":
-    for test in (test_color_size_and_blackout, test_gray_window, test_folder_run):
+    for test in (test_color_size_and_blackout, test_gray_window, test_crop, test_folder_run):
         with tempfile.TemporaryDirectory() as d:
             test(Path(d))
         print("ok", test.__name__)

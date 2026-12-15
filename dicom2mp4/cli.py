@@ -75,6 +75,9 @@ def main(argv: list[str] | None = None) -> int:
                         metavar="X,Y,W,H",
                         help="Paint a rectangle black in every frame, to hide burned-in "
                              "patient text. Pixels from top left; repeatable.")
+    parser.add_argument("--crop", action="store_true",
+                        help="Ultrasound only: crop to the moving image, dropping most "
+                             "scanner text around it")
     parser.add_argument("--auto-contrast", action="store_true",
                         help="Stretch grayscale contrast instead of using the window "
                              "saved in the file (punchier, but noisier)")
@@ -114,7 +117,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             result = convert(f, out, fps_override=args.fps, crf=args.crf,
                              blackout=args.blackout,
-                             auto_contrast=args.auto_contrast)
+                             auto_contrast=args.auto_contrast,
+                             crop=args.crop)
             logger.info(
                 "OK: %s -> %s (%d frames @ %.1f fps)",
                 f.name, out.name, result.frame_count, result.fps,

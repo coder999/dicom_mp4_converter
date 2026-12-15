@@ -2,14 +2,11 @@
 
 Converts multi-frame DICOM cine loops (cath/angio, echo) to MP4.
 
-## Status
+## Easiest: the window (Windows)
 
-Core pipeline tested end-to-end on synthetic multi-frame DICOM (grayscale
-angio-style + RGB color-style, various frame counts/sizes) and as a frozen
-executable with all decoder plugins and ffmpeg bundled. **Not yet tested
-against real vendor files** (Philips/GE/Siemens cath, or real echo cine
-loops) -- that's the next step, and where the frame-rate and color-space
-edge cases described in `converter.py` are likely to actually bite.
+Double-click `DICOM to MP4.exe`, then drop DICOM files or folders on it (or
+drop them straight onto the .exe's icon). A folder `X` is converted into a new
+folder `X-mp4` beside it. "Crop echo to the image" is on by default.
 
 ## Setup
 
@@ -29,12 +26,18 @@ python -m dicom2mp4.cli path\to\file.dcm
 python -m dicom2mp4.cli path\to\study_folder\ -o path\to\output_folder\
 python -m dicom2mp4.cli path\to\file.dcm --fps 30 --crf 15
 python -m dicom2mp4.cli path\to\file.dcm --blackout 0,0,800,60
+python -m dicom2mp4.cli path\to\study_folder\ --crop
 ```
 
 Grayscale (cath/XA) uses the brightness window saved in the file, so it looks
 like the scanner's own monitor. `--auto-contrast` stretches it instead:
 punchier, but it boosts noise on low-dose runs. Single still images are
 skipped.
+
+`--crop` (ultrasound only) trims each loop to the part that moves, the heart,
+which drops most of the scanner text around it. Text sitting right beside the
+fan can leave small pieces at the edges. X-ray is never cropped: its still
+dark areas are still anatomy.
 
 `--blackout X,Y,WIDTH,HEIGHT` paints a rectangle black in every frame, in
 pixels from the top left. Repeat it for more than one area. In a folder run it
@@ -55,8 +58,9 @@ pip install pyinstaller
 pyinstaller --noconfirm dicom2mp4.spec
 ```
 
-Output: `dist\dicom2mp4.exe` -- single file, no Python install required on
-the target machine.
+Output, each a single file needing no Python on the target machine:
+`dist\dicom2mp4.exe` (command line, same options as above) and
+`dist\DICOM to MP4.exe` (the window).
 
 The spec explicitly bundles pydicom's and pylibjpeg's plugin backends and
 the ffmpeg binary imageio-ffmpeg ships, because PyInstaller's static
@@ -79,5 +83,6 @@ assume the spec file is boilerplate you can trim.
    generally still works for these, but per-frame metadata (e.g. per-frame
    frame time) isn't consulted; only study-level tags are.
 4. Real-data testing so far (2026-12-14): one Philips Azurion cath study
-   (17 runs, uncompressed 8-bit, 6 and 15 fps). Echo is tested only on
-   pydicom's public SonoSite samples; other vendors and compressed cath are untested.
+   (17 runs, uncompressed 8-bit, 6 and 15 fps) and one Philips EPIQ CVx TEE
+   study (152 JPEG loops: 2D, color Doppler, 3D, xPlane). Other vendors and
+   compressed cath are untested.
