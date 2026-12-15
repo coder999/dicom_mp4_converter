@@ -2,9 +2,19 @@
 
 Converts multi-frame DICOM cine loops (cath/angio, echo) to MP4.
 
+> **For teaching only, not for diagnosis.** This is not a medical device. It
+> does **not** remove patient information from the image: names or dates burned
+> into the picture stay in the video. Start from anonymized files and check
+> every video before sharing it.
+
+**Windows download:** get `DICOM.to.MP4.exe` from the
+[latest release](https://github.com/coder999/dicom_mp4_converter/releases/latest).
+It isn't code-signed, so Windows may warn you: click **More info**, then
+**Run anyway**.
+
 ## Easiest: the window (Windows)
 
-Double-click `DICOM to MP4.exe`, then drop DICOM files or folders on it (or
+Double-click `DICOM.to.MP4.exe`, then drop DICOM files or folders on it (or
 drop them straight onto the .exe's icon). A folder `X` is converted into a new
 folder `X-mp4` beside it. "Crop echo to the image" is on by default.
 
@@ -70,6 +80,9 @@ dev machine (packages present on disk) and silently fails to decode
 JPEG-compressed frames on a clean machine -- worth knowing before you
 assume the spec file is boilerplate you can trim.
 
+Pushing a tag such as `v1.0.0` builds both on GitHub and publishes a release
+(`.github/workflows/release.yml`).
+
 ## Known gaps to close before trusting this on real studies
 
 1. **PHI**: burned-in text is only hidden where `--blackout` is told to; nothing
@@ -86,3 +99,13 @@ assume the spec file is boilerplate you can trim.
    (17 runs, uncompressed 8-bit, 6 and 15 fps) and one Philips EPIQ CVx TEE
    study (152 JPEG loops: 2D, color Doppler, 3D, xPlane). Other vendors and
    compressed cath are untested.
+
+## License
+
+The source code here is MIT (see `LICENSE`). The Windows `.exe` files also
+bundle GPL components, so those files are distributed under the GPL v3 (see
+`GPL-3.0.txt`):
+
+- [FFmpeg](https://ffmpeg.org) with x264, as packaged by
+  [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg)
+- [pylibjpeg-libjpeg](https://github.com/pydicom/pylibjpeg-libjpeg)
