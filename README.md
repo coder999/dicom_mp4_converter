@@ -7,15 +7,20 @@ Converts multi-frame DICOM cine loops (cath/angio, echo) to MP4.
 > into the picture stay in the video. Start from anonymized files and check
 > every video before sharing it.
 
-**Windows download:** get `DICOM.to.MP4.exe` from the
-[latest release](https://github.com/coder999/dicom_mp4_converter/releases/latest).
-It isn't code-signed, so Windows may warn you: click **More info**, then
-**Run anyway**.
+**Download** from the
+[latest release](https://github.com/coder999/dicom_mp4_converter/releases/latest):
 
-## Easiest: the window (Windows)
+- **Windows:** `DICOM.to.MP4.exe`. It isn't code-signed, so Windows may warn
+  you: click **More info**, then **Run anyway**.
+- **Mac** (Apple Silicon, macOS 12 or later): `DICOM-to-MP4-macOS.zip`. Unzip
+  it and drag **DICOM to MP4** into Applications. It isn't notarized, so the
+  first launch is blocked: click **Done**, then System Settings → Privacy &
+  Security → **Open Anyway**.
 
-Double-click `DICOM.to.MP4.exe`, then drop DICOM files or folders on it (or
-drop them straight onto the .exe's icon). A folder `X` is converted into a new
+## Easiest: the window
+
+Open **DICOM to MP4**, then drop DICOM files or folders on it (or drop them
+straight onto its icon). A folder `X` is converted into a new
 folder `X-mp4` beside it. "Crop echo to the image" is on by default.
 
 ## Setup
@@ -61,16 +66,18 @@ any other file with the `DICM` marker at byte 128 (common for files exported
 straight off a PACS/cath system without a suffix). Output keeps the input's
 subfolders.
 
-## Building the .exe
+## Building the programs
 
 ```powershell
 pip install pyinstaller
 pyinstaller --noconfirm dicom2mp4.spec
 ```
 
-Output, each a single file needing no Python on the target machine:
+Output, needing no Python on the target machine:
 `dist\dicom2mp4.exe` (command line, same options as above) and
-`dist\DICOM to MP4.exe` (the window).
+`dist\DICOM to MP4.exe` (the window). On a Mac the same command gives
+`dist/dicom2mp4` and `dist/DICOM to MP4.app`. The Mac build needs macOS 12 or
+later on Apple Silicon: that is the oldest the ffmpeg in imageio-ffmpeg runs on.
 
 The spec explicitly bundles pydicom's and pylibjpeg's plugin backends and
 the ffmpeg binary imageio-ffmpeg ships, because PyInstaller's static
@@ -80,7 +87,7 @@ dev machine (packages present on disk) and silently fails to decode
 JPEG-compressed frames on a clean machine -- worth knowing before you
 assume the spec file is boilerplate you can trim.
 
-Pushing a tag such as `v1.0.0` builds both on GitHub and publishes a release
+Pushing a tag such as `v1.0.0` builds the Windows and Mac programs on GitHub and publishes a release
 (`.github/workflows/release.yml`).
 
 ## Known gaps to close before trusting this on real studies
@@ -102,8 +109,8 @@ Pushing a tag such as `v1.0.0` builds both on GitHub and publishes a release
 
 ## License
 
-The source code here is MIT (see `LICENSE`). The Windows `.exe` files also
-bundle GPL components, so those files are distributed under the GPL v3 (see
+The source code here is MIT (see `LICENSE`). The built programs (Windows and
+Mac) also bundle GPL components, so those files are distributed under the GPL v3 (see
 `GPL-3.0.txt`):
 
 - [FFmpeg](https://ffmpeg.org) with x264, as packaged by

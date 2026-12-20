@@ -1,6 +1,6 @@
-# Push a tag like v1.0.0 to build the Windows programs and publish a release.
+# Push a tag like v1.0.0 to build the Windows and macOS programs and publish a release.
 # Run by hand (workflow_dispatch) to build and test without releasing.
-name: Windows build
+name: Build and release
 on:
   push:
     tags: ["v*"]
@@ -9,7 +9,16 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            cli: dist/dicom2mp4.exe
+          - os: macos-latest   # Apple Silicon; the bundled ffmpeg needs macOS 12+
+            name: macos
+            cli: dist/dicom2mp4
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
@@ -21,23 +30,40 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python test_dicom2mp4.py
       - run: pyinstaller --noconfirm dicom2mp4.spec
-      - name: The built exe decodes a JPEG echo loop (pydicom's public sample)
+      - name: The built program decodes a JPEG echo loop (pydicom's public sample)
         run: |
           sample=$(python -c "from pydicom import examples; print(examples.get_path('ybr_color'))")
-          dist/dicom2mp4.exe "$sample" -o smoke.mp4
+          ${{ matrix.cli }} "$sample" -o smoke.mp4
           test -s smoke.mp4
-      - run: pip freeze > bundled-versions.txt
+      - run: pip freeze > bundled-versions-${{ matrix.name }}.txt
+      - name: Zip the macOS app (ditto keeps the bundle's symlinks and signature)
+        if: matrix.name == 'macos'
+        run: |
+          mkdir pack && cp -R "dist/DICOM to MP4.app" dist/dicom2mp4 pack/
+          ditto -c -k --sequesterRsrc pack DICOM-to-MP4-macOS.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
+          name: ${{ matrix.name }}
           path: |
             dist/*.exe
-            bundled-versions.txt
+            DICOM-to-MP4-macOS.zip
+            bundled-versions-${{ matrix.name }}.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          merge-multiple: true
+          path: out
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --notes-file .github/release-notes.md \
-            dist/*.exe bundled-versions.txt LICENSE GPL-3.0.txt
+            out/*.exe out/DICOM-to-MP4-macOS.zip out/bundled-versions-*.txt \
+            LICENSE GPL-3.0.txt
