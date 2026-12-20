@@ -1,7 +1,8 @@
 # PyInstaller spec for dicom2mp4.
 #
 # Run: pyinstaller dicom2mp4.spec
-# Output: dist/dicom2mp4.exe (command line) and dist/DICOM to MP4.exe (window).
+# Output: dist/dicom2mp4.exe (command line) and dist/DICOM to MP4.exe (window);
+# on macOS, dist/dicom2mp4 and dist/DICOM to MP4.app.
 #
 # Two things PyInstaller doesn't figure out on its own here:
 #   1. pylibjpeg's codec backends (libjpeg/openjpeg) register themselves via
@@ -12,6 +13,8 @@
 #   2. imageio-ffmpeg ships a prebuilt ffmpeg binary as package data, not
 #      Python code -- also invisible to static analysis, also needs to be
 #      explicitly collected.
+
+import sys
 
 from PyInstaller.utils.hooks import collect_all, copy_metadata
 
@@ -35,6 +38,13 @@ for dist in ("pylibjpeg", "pylibjpeg-libjpeg", "pylibjpeg-openjpeg"):
 
 def build(script, name, console):
     a = Analysis([script], binaries=binaries, datas=datas, hiddenimports=hiddenimports)
+    if sys.platform == "darwin" and not console:
+        # macOS wants a .app folder, not a onefile exe. argv_emulation turns
+        # files dropped on the app icon into sys.argv, like Windows does.
+        exe = EXE(PYZ(a.pure), a.scripts, [], exclude_binaries=True,
+                  name=name, console=False, argv_emulation=True)
+        return BUNDLE(COLLECT(exe, a.binaries, a.datas, name=name),
+                      name=f"{name}.app", bundle_identifier="io.github.coder999.dicom2mp4")
     return EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, [],
                name=name, console=console, onefile=True)
 
